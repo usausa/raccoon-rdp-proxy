@@ -21,5 +21,7 @@ internal sealed class MapSetting
 
     public CredentialSetting? Credentials { get; set; }
 
+    public CredentialSetting? NlaCredentials { get; set; }
+
     public string[]? Allow { get; set; }
 }

@@ -66,7 +66,7 @@ internal sealed class RdpProxyService : BackgroundService
                 map.ClientAddress ?? settings.ClientAddress,
                 cred.Domain,
                 cred.User,
-                DescribeAuth(map.AutoLogon ?? settings.AutoLogon, cred),
+                DescribeAuth(map.AutoLogon ?? settings.AutoLogon, cred, ResolveNlaCredential(map, cred)),
                 allow.Length == 0 ? "(all)" : String.Join(",", allow));
             listeners.Add(RunListenerAsync(map, cert, stoppingToken));
         }
@@ -101,14 +101,40 @@ internal sealed class RdpProxyService : BackgroundService
         ex is IOException or SocketException or AuthenticationException or InvalidDataException
             or FormatException or ObjectDisposedException or NotSupportedException;
 
-    private static string DescribeAuth(bool autoLogon, CredentialSetting cred)
+    private static string DescribeAuth(bool autoLogon, CredentialSetting cred, CredentialSetting nlaCred)
     {
-        if (autoLogon)
+        var split = !ReferenceEquals(nlaCred, cred);
+        var hasCredential = !String.IsNullOrEmpty(cred.Password) || !String.IsNullOrEmpty(cred.NtHash);
+        var parts = new List<string>(2);
+        if (split || (hasCredential && !autoLogon))
         {
-            return !String.IsNullOrEmpty(cred.Password) ? "autologon" : "none";
+            parts.Add(split ? $"credssp(nla={nlaCred.Domain}\\{nlaCred.User})" : "credssp");
         }
 
-        return !String.IsNullOrEmpty(cred.Password) || !String.IsNullOrEmpty(cred.NtHash) ? "credssp" : "none";
+        if (autoLogon && !String.IsNullOrEmpty(cred.Password))
+        {
+            parts.Add("autologon");
+        }
+
+        return parts.Count == 0 ? "none" : String.Join("+", parts);
+    }
+
+    // The CredSSP/NLA handshake identity. Falls back to the delivered credentials unless
+    // NlaCredentials is configured with a usable secret
+    private CredentialSetting ResolveNlaCredential(MapSetting map, CredentialSetting cred)
+    {
+        var configured = map.NlaCredentials ?? settings.NlaCredentials;
+        if (configured is null)
+        {
+            return cred;
+        }
+
+        if (String.IsNullOrEmpty(configured.Password) && String.IsNullOrEmpty(configured.NtHash))
+        {
+            return cred;
+        }
+
+        return configured;
     }
 
     private async Task RunListenerAsync(MapSetting map, X509Certificate2 cert, CancellationToken ct)
@@ -162,9 +188,14 @@ internal sealed class RdpProxyService : BackgroundService
         var clientName = map.ClientName ?? settings.ClientName;
         var maskClientInfo = map.MaskClientInfo ?? settings.MaskClientInfo;
         var cred = map.Credentials ?? settings.Credentials;
+        var nlaCred = ResolveNlaCredential(map, cred);
         var hasCredential = !String.IsNullOrEmpty(cred.Password) || !String.IsNullOrEmpty(cred.NtHash);
         var autoLogon = map.AutoLogon ?? settings.AutoLogon;
-        var useCredSsp = hasCredential && !autoLogon;
+
+        // A split NLA identity always needs CredSSP: it is what gets past the NLA gate.
+        // AutoLogon then still delivers Credentials through the Client Info PDU
+        var nlaSplit = !ReferenceEquals(nlaCred, cred);
+        var useCredSsp = nlaSplit || (hasCredential && !autoLogon);
         var autoLogonCredential = autoLogon && !String.IsNullOrEmpty(cred.Password)
             ? new AutoLogonCredential(cred.Domain, cred.User, cred.Password)
             : (AutoLogonCredential?)null;
@@ -180,6 +211,12 @@ internal sealed class RdpProxyService : BackgroundService
             if (autoLogon && hasCredential && (autoLogonCredential is null))
             {
                 logger.WarnAutoLogonNoPassword(peer, dest);
+            }
+
+            if (((map.NlaCredentials ?? settings.NlaCredentials) is { } nlaConfigured) &&
+                !ReferenceEquals(nlaCred, nlaConfigured))
+            {
+                logger.WarnNlaCredentialsNoSecret(peer, dest);
             }
 
             ConfigureSocket(client.Client);
@@ -275,9 +312,10 @@ internal sealed class RdpProxyService : BackgroundService
 
                     var spki = CredSspKey.FromCertificate(srvCert);
                     var spn = $"TERMSRV/{map.Host}";
-                    var auth = CredSspAuthFactory.Create(settings.CredsspImpl, cred.Domain, cred.User, cred.Password, cred.NtHash, spn);
+                    var auth = CredSspAuthFactory.Create(settings.CredsspImpl, nlaCred.Domain, nlaCred.User, nlaCred.Password, nlaCred.NtHash, spn);
                     try
                     {
+                        // The NLA handshake identity and the delegated TSCredentials may differ
                         var credssp = new CredSspClient(auth, spki, spn, cred.Domain, cred.User, cred.Password);
                         await credssp.RunAsync(sslBackend, m => logger.DebugCredSspStep(peer, m), ct).ConfigureAwait(false);
                     }
@@ -291,7 +329,14 @@ internal sealed class RdpProxyService : BackgroundService
                         (auth as IDisposable)?.Dispose();
                     }
 
-                    logger.DebugCredSspAuthenticated(peer, cred.Domain, cred.User, settings.CredsspImpl);
+                    if (ReferenceEquals(nlaCred, cred))
+                    {
+                        logger.DebugCredSspAuthenticated(peer, cred.Domain, cred.User, settings.CredsspImpl);
+                    }
+                    else
+                    {
+                        logger.DebugCredSspAuthenticatedSplit(peer, nlaCred.Domain, nlaCred.User, cred.Domain, cred.User, settings.CredsspImpl);
+                    }
                 }
 
                 await RelayAsync(peer, sslClient, sslBackend, clientAddress, clientName, maskClientInfo, autoLogonCredential, selected, requested, backendReq, ct).ConfigureAwait(false);

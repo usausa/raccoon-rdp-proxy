@@ -32,6 +32,9 @@ internal sealed class ProxySetting
 
     public CredentialSetting Credentials { get; set; } = new();
 
+    // When set, authenticate the CredSSP/NLA handshake as this account instead of Credentials
+    public CredentialSetting? NlaCredentials { get; set; }
+
     // Source-IP allowlist (CIDR). Empty means allow all
     public string[] Allow { get; set; } = [];
 

@@ -65,6 +65,12 @@ internal static partial class Log
     [LoggerMessage(Level = LogLevel.Debug, Message = "[{peer}] CredSSP authenticated (domain={domain} user={user}, impl={impl}).")]
     public static partial void DebugCredSspAuthenticated(this ILogger logger, string peer, string domain, string user, string impl);
 
+    [LoggerMessage(Level = LogLevel.Debug, Message = "[{peer}] CredSSP authenticated (nla={nlaDomain}\\{nlaUser}, delegated={domain}\\{user}, impl={impl}).")]
+    public static partial void DebugCredSspAuthenticatedSplit(this ILogger logger, string peer, string nlaDomain, string nlaUser, string domain, string user, string impl);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "[{peer}] NlaCredentials for {dest} has no Password or NtHash; the delivered credentials are used for the NLA handshake instead.")]
+    public static partial void WarnNlaCredentialsNoSecret(this ILogger logger, string peer, string dest);
+
     [LoggerMessage(Level = LogLevel.Debug, Message = "[{peer}] CredSSP: {message}")]
     public static partial void DebugCredSspStep(this ILogger logger, string peer, string message);
 

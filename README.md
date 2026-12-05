@@ -61,10 +61,11 @@ Settings live under the **`Proxy` section**. **Values directly under the section
 | `Proxy:CredsspImpl` | `handroll` | CredSSP implementation (`handroll` / `negotiate`) |
 | `Proxy:AutoLogon` | `false` | Deliver `Credentials` through the Client Info PDU instead of CredSSP/NLA |
 | `Proxy:Credentials` | — | Credentials (`Domain` / `User` / `Password` / `NtHash`) |
+| `Proxy:NlaCredentials` | `null` | When set, authenticate the CredSSP/NLA handshake as this account instead of `Credentials` |
 | `Proxy:Allow` | `[]` | Source-IP allowlist (CIDR; empty means allow all) |
 | `Proxy:Maps` | `[]` | Array of listen-port→target (at least one required) |
 
-`Maps[]` element: `ListenPort` (listen port) / `Host` (target) / `Port` (default 3389), plus the overridable `Source` / `ClientAddress` / `ClientName` / `MaskClientInfo` / `AutoLogon` / `Credentials` / `Allow`.
+`Maps[]` element: `ListenPort` (listen port) / `Host` (target) / `Port` (default 3389), plus the overridable `Source` / `ClientAddress` / `ClientName` / `MaskClientInfo` / `AutoLogon` / `Credentials` / `NlaCredentials` / `Allow`.
 
 ```jsonc
 {
@@ -96,6 +97,26 @@ Use it when the target must not be authenticated over NLA. A domain account over
 - The target must not require NLA (`UserAuthentication = 0`). A target that requires it rejects the connection with `HYBRID_REQUIRED_BY_SERVER`.
 - `NtHash` cannot be used; the Client Info PDU carries a plaintext password. With `AutoLogon: true` and no `Password`, nothing is delivered and a warning is logged.
 - The client must send a Unicode (`INFO_UNICODE`) Client Info PDU; otherwise the PDU is forwarded unchanged and a warning is logged.
+
+#### NlaCredentials
+A CredSSP connection carries two identities: the NTLM handshake that satisfies the NLA gate, and the `TSCredentials` the target uses to log the session on. `NlaCredentials` splits them — the handshake authenticates as `NlaCredentials` while `Credentials` is still what the session logs on with.
+
+That is what a target needs when it **requires** NLA (`UserAuthentication = 1`) but cannot reach a domain controller, which leaves no way for a domain account to pass the handshake. Point `NlaCredentials` at a local account on the target (`Domain` empty or `.`): the handshake is then validated against the local SAM, needs no domain controller, and survives a reboot, while the session still logs on as the domain account from the cached domain verifier.
+
+- The local account must be a member of Remote Desktop Users on the target, since the NLA gate authorizes the handshake identity.
+- Without a `Password` / `NtHash` it has no effect; that is logged as a warning and the delivered credentials are used.
+- The startup log shows it as `auth=credssp(nla=…)`, and `--Serilog:MinimumLevel:Default=Debug` reports both identities once the handshake succeeds.
+
+Combine it with `AutoLogon: true` when the target resolves the delegated `TSCredentials` against the wrong domain — a split handshake identity leaves the target no domain to apply to the delegated user, so it falls back to its own computer name and the session logon fails. `NlaCredentials` then still gets past the NLA gate, while the Client Info PDU carries `Credentials` with an explicit `Domain` and logs the session on:
+
+| `NlaCredentials` | `AutoLogon` | NLA gate | Session logon | `auth=` |
+|---|---|---|---|---|
+| unset | `false` | CredSSP as `Credentials` | delegated `TSCredentials` | `credssp` |
+| unset | `true` | not used (`PROTOCOL_SSL` only) | Client Info PDU | `autologon` |
+| set | `false` | CredSSP as `NlaCredentials` | delegated `TSCredentials` | `credssp(nla=…)` |
+| set | `true` | CredSSP as `NlaCredentials` | Client Info PDU | `credssp(nla=…)+autologon` |
+
+A set `NlaCredentials` always runs CredSSP, because that is what gets past the gate; `AutoLogon` then only decides how the session logs on.
 
 Settings can also be overridden with environment variables or command-line arguments (e.g. `--Proxy:ClientAddress=…`, `Proxy__Maps__0__Host=…`, `--Serilog:MinimumLevel:Default=Debug`).
 

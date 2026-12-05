@@ -24,6 +24,7 @@ internal static class SelfTestRunner
         fail += Check("NTLM vectors (MS-NLMP 4.2.4)", TestNtlmVectors);
         fail += Check("CredSSP DER round-trip", TestCredSspDer);
         fail += Check("NTLM CHALLENGE decode", TestNtlmChallengeDecode);
+        fail += Check("CredSSP TSCredentials encode", TestTsCredentials);
 
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "SELFTEST: ALL PASSED" : $"SELFTEST: {fail} FAILED");
@@ -273,6 +274,48 @@ internal static class SelfTestRunner
 
         var reqErr = Der.Sequence(Der.Context(0, Der.Integer(6)), Der.Context(4, Der.Integer(0xC000006D)));
         Assert((uint)CredSspClient.ExtractErrorCode(reqErr) == 0xC000006D, "errorCode extraction failed");
+    }
+
+    private static void TestTsCredentials()
+    {
+        var der = CredSspClient.BuildTsCredentials("NSW-G", "NSW00_004054", "p@ss word");
+
+        var (_, cs, cl, _) = Der.ReadTlv(der, 0);
+        var outer = der.AsSpan(cs, cl);
+
+        var credType = Der.FindContext(outer, 0);
+        var (_, ts, tl, _) = Der.ReadTlv(credType, 0);
+        Assert((tl == 1) && (credType[ts] == 1), "credType should be 1");
+
+        var credentials = Der.FindContext(outer, 1);
+        var (_, os, ol, _) = Der.ReadTlv(credentials, 0);
+        var inner = credentials.Slice(os, ol).ToArray();
+
+        var (_, ps, pl, _) = Der.ReadTlv(inner, 0);
+        var creds = inner.AsSpan(ps, pl);
+        Assert(ReadContextString(creds, 0) == "NSW-G", $"domainName mismatch: {ReadContextString(creds, 0)}");
+        Assert(ReadContextString(creds, 1) == "NSW00_004054", $"userName mismatch: {ReadContextString(creds, 1)}");
+        Assert(ReadContextString(creds, 2) == "p@ss word", "password mismatch");
+
+        var empty = CredSspClient.BuildTsCredentials(string.Empty, "local", "pw");
+        var (_, es, el, _) = Der.ReadTlv(empty, 0);
+        var emptyCredentials = Der.FindContext(empty.AsSpan(es, el), 1);
+        var (_, eos, eol, _) = Der.ReadTlv(emptyCredentials, 0);
+        var emptyInner = emptyCredentials.Slice(eos, eol).ToArray();
+        var (_, eps, epl, _) = Der.ReadTlv(emptyInner, 0);
+        Assert(ReadContextString(emptyInner.AsSpan(eps, epl), 0).Length == 0, "empty domainName should stay empty");
+    }
+
+    private static string ReadContextString(ReadOnlySpan<byte> seqContent, int tag)
+    {
+        var ctx = Der.FindContext(seqContent, tag);
+        if (ctx.IsEmpty)
+        {
+            return "(absent)";
+        }
+
+        var (_, s, l, _) = Der.ReadTlv(ctx, 0);
+        return Encoding.Unicode.GetString(ctx.Slice(s, l));
     }
 
     private static void TestNtlmChallengeDecode()
