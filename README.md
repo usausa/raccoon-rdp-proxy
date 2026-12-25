@@ -52,7 +52,7 @@ Settings live under the **`Proxy` section**. **Values directly under the section
 | Key | Default | Description |
 |---|---|---|
 | `Proxy:Listen` | `0.0.0.0` | Listen address |
-| `Proxy:Cert` | `proxy.pfx` | Server certificate (PFX). If absent, a 10-year cert is generated on first run |
+| `Proxy:Cert` | `null` | If omitted, a temporary certificate is generated at startup. The sample sets `proxy.pfx`, which is created on first run and reused. |
 | `Proxy:CertPassword` | `null` | PFX password |
 | `Proxy:Source` | `null` | TCP source bind toward the target (`null` = default route) |
 | `Proxy:ClientAddress` | `""` | The clientAddress to write into the RDP packet |
