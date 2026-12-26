@@ -13,4 +13,7 @@
     <File Path="README.md" />
     <File Path="README.ja.md" />
   </Folder>
+  <Folder Name="/Test/">
+    <Project Path="tests/Raccoon.RdpProxy.Tests/Raccoon.RdpProxy.Tests.csproj" />
+  </Folder>
 </Solution>

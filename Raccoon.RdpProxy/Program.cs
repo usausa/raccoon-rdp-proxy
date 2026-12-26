@@ -2,6 +2,7 @@ using System.Runtime;
 
 using Microsoft.Extensions.Hosting.Systemd;
 using Microsoft.Extensions.Hosting.WindowsServices;
+using Microsoft.Extensions.Options;
 
 using Raccoon.RdpProxy;
 using Raccoon.RdpProxy.Diagnostics;
@@ -49,11 +50,9 @@ builder.Services.AddSerilog(options =>
 });
 
 // Options
+builder.Services.AddSingleton<IValidateOptions<ProxySetting>, ProxySettingValidator>();
 builder.Services.AddOptions<ProxySetting>()
     .Bind(builder.Configuration.GetSection(ProxySetting.SectionName))
-    .Validate(static o => IPAddress.TryParse(o.Listen, out _), "Proxy:Listen must be a valid IP address.")
-    .Validate(static o => o.Maps.Length > 0, "Proxy:Maps must contain at least one entry.")
-    .Validate(static o => Array.TrueForAll(o.Maps, static m => (m.ListenPort is >= 1 and <= 65535) && (m.Port is >= 1 and <= 65535) && !String.IsNullOrEmpty(m.Host)), "Proxy:Maps entries must have a host and valid ports.")
     .ValidateOnStart();
 
 // Service

@@ -27,4 +27,8 @@
     <TrimmerRootAssembly Include="Serilog.Sinks.File" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Raccoon.RdpProxy.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -65,6 +65,8 @@ Settings live under the **`Proxy` section**. **Values directly under the section
 | `Proxy:Allow` | `[]` | Source-IP allowlist (CIDR; empty means allow all) |
 | `Proxy:Maps` | `[]` | Array of listen-port→target (at least one required) |
 
+`Host`, `Listen`, and `Source` accept IP addresses, including IPv6. Hostnames are not supported. Invalid IP addresses, ports, `Allow` CIDR ranges, or `CredsspImpl` values prevent startup. A configured `NtHash` must contain exactly 32 hexadecimal characters.
+
 `Maps[]` element: `ListenPort` (listen port) / `Host` (target) / `Port` (default 3389), plus the overridable `Source` / `ClientAddress` / `ClientName` / `MaskClientInfo` / `AutoLogon` / `Credentials` / `NlaCredentials` / `Allow`.
 
 ```jsonc
