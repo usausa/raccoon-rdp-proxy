@@ -78,20 +78,42 @@ internal static class Der
     // Reads the TLV at position pos and returns (tag, content start, content length, next position)
     public static (byte Tag, int ContentStart, int ContentLen, int Next) ReadTlv(ReadOnlySpan<byte> b, int pos)
     {
+        if ((pos < 0) || (pos > (b.Length - 2)))
+        {
+            throw new InvalidDataException("DER header is truncated.");
+        }
         var tag = b[pos];
         var p = pos + 1;
         int len = b[p++];
         if ((len & 0x80) != 0)
         {
             var n = len & 0x7f;
-            len = 0;
-            for (var k = 0; k < n; k++)
+            if ((n == 0) || (n > 4) || (n > (b.Length - p)))
             {
-                len = (len << 8) | b[p++];
+                throw new InvalidDataException("DER length is invalid.");
             }
+            len = DecodeLength(b.Slice(p, n));
+            p += n;
         }
-
+        if (len > (b.Length - p))
+        {
+            throw new InvalidDataException("DER content is truncated.");
+        }
         return (tag, p, len, p + len);
+    }
+
+    private static int DecodeLength(ReadOnlySpan<byte> bytes)
+    {
+        uint length = 0;
+        foreach (var value in bytes)
+        {
+            length = (length << 8) | value;
+        }
+        if (length > Int32.MaxValue)
+        {
+            throw new InvalidDataException("DER length is too large.");
+        }
+        return (int)length;
     }
 
     // Searches the SEQUENCE content for the content span of context tag [n]
@@ -132,19 +154,23 @@ internal static class Der
         else
         {
             var n = first & 0x7f;
+            if ((n == 0) || (n > 4))
+            {
+                throw new InvalidDataException("DER length is invalid.");
+            }
             lenExtra = new byte[n];
             if (!await StreamHelper.ReadFullAsync(s, lenExtra, 0, n, ct).ConfigureAwait(false))
             {
                 throw new IOException("DER: EOF(len)");
             }
 
-            contentLen = 0;
-            foreach (var b in lenExtra)
-            {
-                contentLen = (contentLen << 8) | b;
-            }
+            contentLen = DecodeLength(lenExtra);
         }
 
+        if (contentLen > (64 * 1024))
+        {
+            throw new InvalidDataException("DER object exceeds 64 KiB.");
+        }
         var full = new byte[2 + lenExtra.Length + contentLen];
         full[0] = tl[0];
         full[1] = tl[1];

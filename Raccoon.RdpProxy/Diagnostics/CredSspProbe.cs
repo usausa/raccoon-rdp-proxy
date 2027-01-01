@@ -50,7 +50,7 @@ internal static class CredSspProbe
         uint selected;
         try
         {
-            (selected, _) = RdpNegotiation.ParseConnectionConfirm(cc);
+            selected = RdpNegotiation.ParseConnectionConfirm(cc);
         }
         catch (RdpNegFailureException nf)
         {

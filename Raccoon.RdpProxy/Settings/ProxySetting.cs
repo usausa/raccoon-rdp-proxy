@@ -38,5 +38,9 @@ internal sealed class ProxySetting
     // Source-IP allowlist (CIDR). Empty means allow all
     public string[] Allow { get; set; } = [];
 
+    public int HandshakeTimeoutSeconds { get; set; } = 30;
+
+    public int MaxConcurrentConnections { get; set; } = 128;
+
     public MapSetting[] Maps { get; set; } = [];
 }

@@ -58,7 +58,7 @@ builder.Services.AddOptions<ProxySetting>()
 // Service
 builder.Services.AddHostedService<RdpProxyService>();
 
-var host = builder.Build();
+using var host = builder.Build();
 
 var log = host.Services.GetRequiredService<ILogger<Program>>();
 log.InfoServiceStart();

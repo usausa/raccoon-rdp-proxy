@@ -48,16 +48,15 @@ internal static class RdpNegotiation
     }
 
     // Parse the server's CC. Returns selected for RSP; throws on FAILURE
-    public static (uint Selected, byte Flags) ParseConnectionConfirm(ReadOnlySpan<byte> cc)
+    public static uint ParseConnectionConfirm(ReadOnlySpan<byte> cc)
     {
         const int negStart = 4 + 1 + 6;
         if (cc.Length < (negStart + 8))
         {
-            return (RdpConstants.ProtocolRdp, 0); // No Neg = standard RDP
+            return RdpConstants.ProtocolRdp; // No Neg = standard RDP
         }
 
         var type = cc[negStart];
-        var flags = cc[negStart + 1];
         var value = ByteOps.U32Le(cc, negStart + 4);
 
         if (type == RdpConstants.TypeRdpNegFailure)
@@ -67,9 +66,9 @@ internal static class RdpNegotiation
 
         if (type == RdpConstants.TypeRdpNegRsp)
         {
-            return (value, flags);
+            return value;
         }
 
-        return (RdpConstants.ProtocolRdp, 0);
+        return RdpConstants.ProtocolRdp;
     }
 }

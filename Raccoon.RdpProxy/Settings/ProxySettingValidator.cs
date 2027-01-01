@@ -15,6 +15,11 @@ internal sealed class ProxySettingValidator : IValidateOptions<ProxySetting>
         {
             failures.Add("Proxy:Listen must be a valid IP address.");
         }
+        if ((options.HandshakeTimeoutSeconds <= 0) || (options.MaxConcurrentConnections <= 0))
+        {
+            failures.Add("Proxy:HandshakeTimeoutSeconds and Proxy:MaxConcurrentConnections must be positive.");
+        }
+
         ValidateSource(options.Source, "Proxy:Source", failures);
         ValidateAllow(options.Allow, "Proxy:Allow", failures);
         ValidateHash(options.Credentials, "Proxy:Credentials", failures);
@@ -26,7 +31,7 @@ internal sealed class ProxySettingValidator : IValidateOptions<ProxySetting>
             failures.Add("Proxy:CredsspImpl must be handroll or negotiate.");
         }
 
-        if ((options.Maps is null) || (options.Maps.Length == 0))
+        if (options.Maps.Length == 0)
         {
             failures.Add("Proxy:Maps must contain at least one entry.");
         }
@@ -36,11 +41,6 @@ internal sealed class ProxySettingValidator : IValidateOptions<ProxySetting>
             {
                 var map = options.Maps[i];
                 var path = $"Proxy:Maps:{i}";
-                if (map is null)
-                {
-                    failures.Add($"{path} must not be null.");
-                    continue;
-                }
                 if (!IPAddress.TryParse(map.Host, out _))
                 {
                     failures.Add($"{path}:Host must be a valid IP address.");
@@ -84,7 +84,7 @@ internal sealed class ProxySettingValidator : IValidateOptions<ProxySetting>
 
     private static void ValidateAllow(string[]? entries, string path, List<string> failures)
     {
-        if ((entries is null) || entries.Any(static entry => entry is null))
+        if ((entries is null) || entries.Contains(null))
         {
             failures.Add($"{path} must contain valid IP addresses or CIDR ranges.");
             return;

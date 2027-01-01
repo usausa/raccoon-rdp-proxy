@@ -32,8 +32,14 @@ internal static partial class Log
     [LoggerMessage(Level = LogLevel.Error, Message = "Listen failed on port {port}.")]
     public static partial void ErrorListenFailed(this ILogger logger, int port, Exception ex);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Invalid allow configuration for port {port}; the map is not started.")]
-    public static partial void ErrorAllowConfig(this ILogger logger, int port, Exception ex);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Accept failed on port {port}; retrying.")]
+    public static partial void ErrorAcceptFailed(this ILogger logger, int port, Exception ex);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Connection limit {limit} reached on port {port}; the connection was closed.")]
+    public static partial void WarnConnectionLimit(this ILogger logger, int port, int limit);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "[{peer}] handshake timed out ({dest}).")]
+    public static partial void WarnHandshakeTimeout(this ILogger logger, string peer, string dest);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "[{peer}] connection rejected (not in allow list).")]
     public static partial void InfoConnectionRejected(this ILogger logger, string peer);

@@ -24,7 +24,7 @@ internal static class CertificateFactory
 
             using var created = CreateSelfSigned10Y();
             var pfx = created.Export(X509ContentType.Pfx, certPassword);
-            File.WriteAllBytes(certPath, pfx);
+            WritePfx(certPath, pfx);
             try
             {
                 File.WriteAllBytes(Path.ChangeExtension(certPath, ".cer"), created.Export(X509ContentType.Cert));
@@ -47,10 +47,26 @@ internal static class CertificateFactory
     public static X509Certificate2 MakeFile(string pfxPath, out string cerPath)
     {
         var cert = CreateSelfSigned10Y();
-        File.WriteAllBytes(pfxPath, cert.Export(X509ContentType.Pfx));
+        WritePfx(pfxPath, cert.Export(X509ContentType.Pfx));
         cerPath = Path.ChangeExtension(pfxPath, ".cer");
         File.WriteAllBytes(cerPath, cert.Export(X509ContentType.Cert));
         return cert;
+    }
+
+    private static void WritePfx(string path, byte[] contents)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            if (File.Exists(path))
+            {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+        }
+
+        using var stream = new FileStream(path, options);
+        stream.Write(contents);
     }
 
     // Generate a self-signed certificate (serverAuth) valid for 10 years

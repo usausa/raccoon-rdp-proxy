@@ -303,6 +303,10 @@ internal sealed class NtlmClientAuth : ICredSspAuth
 
     private static Challenge ParseChallenge(byte[] msg)
     {
+        if ((msg.Length < 48) || !msg.AsSpan().StartsWith("NTLMSSP\0"u8) || (BinaryPrimitives.ReadUInt32LittleEndian(msg.AsSpan(8)) != 2))
+        {
+            throw new InvalidDataException("NTLM CHALLENGE header is invalid.");
+        }
         var c = new Challenge
         {
             Flags = (NtlmFlags)BinaryPrimitives.ReadUInt32LittleEndian(msg.AsSpan(20))
@@ -311,7 +315,12 @@ internal sealed class NtlmClientAuth : ICredSspAuth
 
         // TargetInfoFields at offset 40: Len(2), MaxLen(2), Offset(4)
         var tiLen = BinaryPrimitives.ReadUInt16LittleEndian(msg.AsSpan(40));
-        var tiOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(msg.AsSpan(44));
+        var rawOffset = BinaryPrimitives.ReadUInt32LittleEndian(msg.AsSpan(44));
+        if ((tiLen > 0) && ((tiLen > msg.Length) || (rawOffset < 48) || (rawOffset > (uint)(msg.Length - tiLen))))
+        {
+            throw new InvalidDataException("NTLM CHALLENGE target info is invalid.");
+        }
+        var tiOff = (int)rawOffset;
         c.TargetInfo = tiLen > 0 ? [.. msg.AsSpan(tiOff, tiLen)] : [];
         return c;
     }

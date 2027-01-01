@@ -22,6 +22,8 @@ COPY --from=build /out/Raccoon.RdpProxy /usr/local/bin/Raccoon.RdpProxy
 # This is not a service (so the current directory is not pinned); WORKDIR=/cfg is the base for config/cert/logs.
 # The default appsettings.json ships in the image (override it by mounting over /cfg).
 COPY --from=build /out/appsettings.json /cfg/appsettings.json
+RUN mkdir -p /cfg/Log && chown -R app:app /cfg
+USER app
 WORKDIR /cfg
 ENTRYPOINT ["/usr/local/bin/Raccoon.RdpProxy"]
 

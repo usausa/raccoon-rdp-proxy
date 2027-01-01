@@ -63,6 +63,8 @@ Settings live under the **`Proxy` section**. **Values directly under the section
 | `Proxy:Credentials` | — | Credentials (`Domain` / `User` / `Password` / `NtHash`) |
 | `Proxy:NlaCredentials` | `null` | When set, authenticate the CredSSP/NLA handshake as this account instead of `Credentials` |
 | `Proxy:Allow` | `[]` | Source-IP allowlist (CIDR; empty means allow all) |
+| `Proxy:HandshakeTimeoutSeconds` | `30` | Total timeout for CR, backend CC, TLS and CredSSP; established relay sessions have no such deadline |
+| `Proxy:MaxConcurrentConnections` | `128` | Shared limit across all maps |
 | `Proxy:Maps` | `[]` | Array of listen-port→target (at least one required) |
 
 `Host`, `Listen`, and `Source` accept IP addresses, including IPv6. Hostnames are not supported. Invalid IP addresses, ports, `Allow` CIDR ranges, or `CredsspImpl` values prevent startup. A configured `NtHash` must contain exactly 32 hexadecimal characters.
@@ -159,6 +161,7 @@ Identity fields other than `ClientAddress` (IP) can also be rewritten. **Two ind
 
 ### Certificates
 - If `Cert` is unspecified, a self-signed (10-year) certificate is generated dynamically at startup. If you specify `Cert = proxy.pfx` and the file does not exist, a **10-year PFX + .CER is generated on first run** and the same file is read thereafter (so the certificate stays constant).
+- Newly created PFX files are owner-only (0600) on Unix.
 - `--make-cert proxy.pfx` generates one standalone. Import the `.CER` into the client's "Trusted Root" to silence the mstsc certificate warning.
 
 ## Running as a resident service
@@ -210,10 +213,13 @@ journalctl -u rdp-proxy -f                     # view logs
 
 ### Docker / docker-compose
 Because of dual-homing and source binding, **host networking is required** (the listen ports open directly on the host). Credentials are not baked into the image; mount them at `/cfg`.
+
+The container runs as the .NET image's app user (UID 1654). The mounted `/cfg` must be readable and writable by that user.
 ```bash
 sudo mkdir -p /opt/raccoon-rdpproxy
 sudo cp Raccoon.RdpProxy/appsettings.json /opt/raccoon-rdpproxy/
 sudo chmod 600 /opt/raccoon-rdpproxy/appsettings.json
+sudo chown -R 1654:1654 /opt/raccoon-rdpproxy
 docker compose up -d --build      # included docker-compose.yml (network_mode: host, /opt/raccoon-rdpproxy:/cfg)
 docker compose logs -f
 ```

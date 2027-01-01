@@ -20,7 +20,11 @@ internal sealed class RdpProxyService : BackgroundService
     private readonly ProxySetting settings;
     private readonly ILogger<RdpProxyService> logger;
 
+    private readonly List<TcpListener> listeners = [];
+
     private X509Certificate2? certificate;
+
+    private int connectionCount;
 
     public RdpProxyService(IOptions<ProxySetting> settings, ILogger<RdpProxyService> logger)
     {
@@ -30,8 +34,33 @@ internal sealed class RdpProxyService : BackgroundService
 
     public override void Dispose()
     {
+        foreach (var listener in listeners)
+        {
+            listener.Dispose();
+        }
+
         certificate?.Dispose();
         base.Dispose();
+    }
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        foreach (var map in settings.Maps)
+        {
+            var listener = new TcpListener(IPAddress.Parse(settings.Listen), map.ListenPort);
+            listeners.Add(listener);
+            try
+            {
+                listener.Start();
+            }
+            catch (SocketException e)
+            {
+                logger.ErrorListenFailed(map.ListenPort, e);
+                throw;
+            }
+        }
+
+        return base.StartAsync(cancellationToken);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -52,9 +81,10 @@ internal sealed class RdpProxyService : BackgroundService
 
         logger.InfoCertificate(cert.Subject, cert.NotAfter);
 
-        var listeners = new List<Task>();
-        foreach (var map in settings.Maps)
+        var tasks = new List<Task>();
+        for (var i = 0; i < settings.Maps.Length; i++)
         {
+            var map = settings.Maps[i];
             var cred = map.Credentials ?? settings.Credentials;
             var allow = map.Allow ?? settings.Allow;
             logger.InfoMap(
@@ -68,12 +98,12 @@ internal sealed class RdpProxyService : BackgroundService
                 cred.User,
                 DescribeAuth(map.AutoLogon ?? settings.AutoLogon, cred, ResolveNlaCredential(map, cred)),
                 allow.Length == 0 ? "(all)" : String.Join(",", allow));
-            listeners.Add(RunListenerAsync(map, cert, stoppingToken));
+            tasks.Add(RunListenerAsync(listeners[i], map, cert, stoppingToken));
         }
 
         try
         {
-            await Task.WhenAll(listeners).ConfigureAwait(false);
+            await Task.WhenAll(tasks).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -137,29 +167,9 @@ internal sealed class RdpProxyService : BackgroundService
         return configured;
     }
 
-    private async Task RunListenerAsync(MapSetting map, X509Certificate2 cert, CancellationToken ct)
+    private async Task RunListenerAsync(TcpListener listener, MapSetting map, X509Certificate2 cert, CancellationToken ct)
     {
-        IpAcl acl;
-        try
-        {
-            acl = IpAcl.Parse(map.Allow ?? settings.Allow);
-        }
-        catch (ArgumentException e)
-        {
-            logger.ErrorAllowConfig(map.ListenPort, e);
-            return;
-        }
-
-        using var listener = new TcpListener(IPAddress.Parse(settings.Listen), map.ListenPort);
-        try
-        {
-            listener.Start();
-        }
-        catch (SocketException e)
-        {
-            logger.ErrorListenFailed(map.ListenPort, e);
-            return;
-        }
+        var acl = IpAcl.Parse(map.Allow ?? settings.Allow);
 
         while (!ct.IsCancellationRequested)
         {
@@ -172,8 +182,34 @@ internal sealed class RdpProxyService : BackgroundService
             {
                 break;
             }
+            catch (SocketException e)
+            {
+                logger.ErrorAcceptFailed(map.ListenPort, e);
+                await Task.Delay(250, ct).ConfigureAwait(false);
+                continue;
+            }
 
-            _ = HandleConnectionAsync(client, map, cert, acl, ct);
+            if (Interlocked.Increment(ref connectionCount) > settings.MaxConcurrentConnections)
+            {
+                logger.WarnConnectionLimit(map.ListenPort, settings.MaxConcurrentConnections);
+                Interlocked.Decrement(ref connectionCount);
+                client.Dispose();
+                continue;
+            }
+
+            _ = RunConnectionAsync(client, map, cert, acl, ct);
+        }
+    }
+
+    private async Task RunConnectionAsync(TcpClient client, MapSetting map, X509Certificate2 cert, IpAcl acl, CancellationToken ct)
+    {
+        try
+        {
+            await HandleConnectionAsync(client, map, cert, acl, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref connectionCount);
         }
     }
 
@@ -223,9 +259,13 @@ internal sealed class RdpProxyService : BackgroundService
             TcpClient? backend = null;
             try
             {
+                using var handshake = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                handshake.CancelAfter(TimeSpan.FromSeconds(settings.HandshakeTimeoutSeconds));
+                var handshakeToken = handshake.Token;
+
                 var cs = client.GetStream();
 
-                var cr = await StreamHelper.ReadTpktAsync(cs, ct).ConfigureAwait(false);
+                var cr = await StreamHelper.ReadTpktAsync(cs, handshakeToken).ConfigureAwait(false);
                 if (cr is null)
                 {
                     return;
@@ -234,25 +274,26 @@ internal sealed class RdpProxyService : BackgroundService
                 var requested = RdpNegotiation.ParseRequestedProtocols(cr);
                 logger.DebugConnectionRequest(peer, requested);
 
-                backend = new TcpClient(AddressFamily.InterNetwork);
+                var address = IPAddress.Parse(map.Host);
+                backend = new TcpClient(address.AddressFamily);
                 ConfigureSocket(backend.Client);
                 if (source is not null)
                 {
                     backend.Client.Bind(new IPEndPoint(IPAddress.Parse(source), 0));
                 }
 
-                using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(handshakeToken))
                 {
                     connectCts.CancelAfter(TimeSpan.FromSeconds(10));
-                    await backend.Client.ConnectAsync(IPAddress.Parse(map.Host), map.Port, connectCts.Token).ConfigureAwait(false);
+                    await backend.Client.ConnectAsync(address, map.Port, connectCts.Token).ConfigureAwait(false);
                 }
 
                 var bs = backend.GetStream();
 
                 var backendReq = useCredSsp ? (RdpConstants.ProtocolHybrid | RdpConstants.ProtocolSsl) : RdpConstants.ProtocolSsl;
-                await bs.WriteAsync(RdpNegotiation.BuildConnectionRequest(backendReq), ct).ConfigureAwait(false);
+                await bs.WriteAsync(RdpNegotiation.BuildConnectionRequest(backendReq), handshakeToken).ConfigureAwait(false);
 
-                var cc = await StreamHelper.ReadTpktAsync(bs, ct).ConfigureAwait(false);
+                var cc = await StreamHelper.ReadTpktAsync(bs, handshakeToken).ConfigureAwait(false);
                 if (cc is null)
                 {
                     logger.WarnNoConnectionConfirm(peer, dest);
@@ -262,7 +303,7 @@ internal sealed class RdpProxyService : BackgroundService
                 uint selected;
                 try
                 {
-                    (selected, _) = RdpNegotiation.ParseConnectionConfirm(cc);
+                    selected = RdpNegotiation.ParseConnectionConfirm(cc);
                 }
                 catch (RdpNegFailureException nf)
                 {
@@ -282,7 +323,7 @@ internal sealed class RdpProxyService : BackgroundService
                     return;
                 }
 
-                await cs.WriteAsync(RdpNegotiation.BuildConnectionConfirm(RdpConstants.ProtocolSsl, 0), ct).ConfigureAwait(false);
+                await cs.WriteAsync(RdpNegotiation.BuildConnectionConfirm(RdpConstants.ProtocolSsl, 0), handshakeToken).ConfigureAwait(false);
 
                 await using var sslClient = new SslStream(cs, leaveInnerStreamOpen: false);
                 await using var sslBackend = new SslStream(bs, leaveInnerStreamOpen: false, userCertificateValidationCallback: static (_, _, _, _) => true);
@@ -298,8 +339,8 @@ internal sealed class RdpProxyService : BackgroundService
                     EnabledSslProtocols = SslProtocols.None
                 };
                 await Task.WhenAll(
-                    sslClient.AuthenticateAsServerAsync(serverOpts, ct),
-                    sslBackend.AuthenticateAsClientAsync(clientOpts, ct)).ConfigureAwait(false);
+                    sslClient.AuthenticateAsServerAsync(serverOpts, handshakeToken),
+                    sslBackend.AuthenticateAsClientAsync(clientOpts, handshakeToken)).ConfigureAwait(false);
                 logger.DebugTlsEstablished(peer, sslClient.SslProtocol, sslBackend.SslProtocol);
 
                 if (selected == RdpConstants.ProtocolHybrid)
@@ -317,7 +358,7 @@ internal sealed class RdpProxyService : BackgroundService
                     {
                         // The NLA handshake identity and the delegated TSCredentials may differ
                         var credssp = new CredSspClient(auth, spki, spn, cred.Domain, cred.User, cred.Password);
-                        await credssp.RunAsync(sslBackend, m => logger.DebugCredSspStep(peer, m), ct).ConfigureAwait(false);
+                        await credssp.RunAsync(sslBackend, m => logger.DebugCredSspStep(peer, m), handshakeToken).ConfigureAwait(false);
                     }
                     catch (Exception e) when (IsExpectedConnectionError(e))
                     {
@@ -345,8 +386,12 @@ internal sealed class RdpProxyService : BackgroundService
             catch (OperationCanceledException)
             {
                 // stopping / peer closed
+                if (!ct.IsCancellationRequested)
+                {
+                    logger.WarnHandshakeTimeout(peer, dest);
+                }
             }
-            catch (Exception e) when (IsExpectedConnectionError(e))
+            catch (Exception e) when (e is not OutOfMemoryException)
             {
                 logger.WarnConnectionError(peer, dest, ExceptionHelper.FullMessage(e));
             }
